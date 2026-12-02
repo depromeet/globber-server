@@ -15,6 +15,8 @@ services:
       - ../log:/log
     environment:
       - SPRING_PROFILES_ACTIVE=dev
+      # 작은 개발 서버에서 기동 시간을 줄이기 위해 JIT를 C1까지만 쓰고 단일 스레드 GC를 사용
+      - JAVA_TOOL_OPTIONS=-XX:TieredStopAtLevel=1 -XX:+UseSerialGC
       # 만료된 globber-dev.store 대신 dev.globber.world(Vercel 프록시 경유)로 OAuth 관련 주소를 덮어씀
       - 'SPRING_APPLICATION_JSON={"spring":{"security":{"oauth2":{"client":{"registration":{"kakao":{"redirect-uri":"https://dev.globber.world/login/oauth2/code/kakao"}}}}}},"oauth2_redirect_uri":{"success":"https://dev.globber.world/login/oauth/success","failure":"https://dev.globber.world/login/oauth/failure"},"oauth":{"redirect":{"allowed":"https://dev.globber.world,http://localhost:3000"}},"app":{"oauth":{"redirect-domain":"https://dev.globber.world/api"},"cookie":{"refresh-same-site":"None"}}}'
     depends_on:
@@ -26,9 +28,13 @@ services:
 
   postgres:
     container_name: postgres_dev
-    image: postgres:16
+    # pg_bigm을 이미지에 포함해서 컨테이너를 다시 만들어도 확장이 유지되게 함
+    build:
+      context: ./postgres-dev
+    image: globber-postgres-dev:16-bigm
+    # DB·Redis·Promtail은 외부에 공개하지 않음 (앱은 dev_network로 접속)
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     environment:
       - POSTGRES_DB=globber
       - POSTGRES_USER=globber
@@ -44,7 +50,7 @@ services:
     container_name: redis_dev
     image: redis:7.2
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     command:
       [
         "redis-server",
@@ -65,7 +71,7 @@ services:
     container_name: promtail_dev
     image: grafana/promtail:latest
     ports:
-      - "9080:9080"
+      - "127.0.0.1:9080:9080"
     volumes:
       - ../config/promtail-config-dev.yml:/etc/promtail/promtail.yml
       - ../log:/log

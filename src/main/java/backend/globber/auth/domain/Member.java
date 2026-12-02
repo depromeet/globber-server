@@ -1,5 +1,7 @@
 package backend.globber.auth.domain;
 
+import backend.globber.common.util.S3Urls;
+
 import backend.globber.auth.domain.constant.AuthProvider;
 import backend.globber.auth.domain.constant.Role;
 import backend.globber.auth.domain.converter.AuthProviderConverter;
@@ -38,6 +40,8 @@ import java.util.Objects;
 @SQLDelete(sql = "UPDATE member SET deleted = true WHERE id = ?")
 @Where(clause = "deleted = false")
 public class Member {
+
+    private static final java.util.regex.Pattern SYNTHETIC_KAKAO_EMAIL = java.util.regex.Pattern.compile("\\d+@kakao");
 
     @ElementCollection(fetch = FetchType.EAGER)
     @Enumerated(EnumType.STRING)
@@ -109,11 +113,19 @@ public class Member {
         this.uuid = uuid;
     }
 
-    public String getProfileImageUrl(String s3BaseUrl) {
-        if (StringUtils.isEmpty(profileImageKey)) {
+    /**
+     * 연락용 이메일. 카카오 로그인은 '{카카오 회원번호}@kakao'를 로그인 식별자(email 컬럼)로 저장하는데,
+     * 이 값은 실제 이메일이 아니므로 응답에는 null로 내보낸다(GLB-325). 로그인 식별자 자체는 바꾸지 않는다.
+     */
+    public String getContactEmail() {
+        if (email == null || SYNTHETIC_KAKAO_EMAIL.matcher(email).matches()) {
             return null;
         }
-        return s3BaseUrl + "/" + profileImageKey;
+        return email;
+    }
+
+    public String getProfileImageUrl(String s3BaseUrl) {
+        return S3Urls.join(s3BaseUrl, profileImageKey);
     }
 
     public void updateEmail(String email) {

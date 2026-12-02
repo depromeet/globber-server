@@ -4,6 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 import static org.hamcrest.Matchers.anyOf;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
@@ -84,6 +88,9 @@ class DiaryControllerTest {
 
     @Autowired
     private JwtTokenProvider jwtTokenProvider;
+
+    @org.springframework.beans.factory.annotation.Value("${aws.s3.base-url}")
+    private String s3BaseUrl;
 
     private String prefix;
     private Long memberId;
@@ -370,7 +377,7 @@ class DiaryControllerTest {
             .get("/api/v1/member-travels/listViews")
             .then()
             .statusCode(200)
-            .body("data.records[0].cities[0].thumbnailUrls[0]", equalTo(expectedPhotoCode));
+            .body("data.records[0].cities[0].thumbnailUrls[0]", equalTo(fullUrl(expectedPhotoCode)));
     }
 
     @Test
@@ -432,6 +439,187 @@ class DiaryControllerTest {
         Integer diaryCount = jdbcTemplate.queryForObject(
             "select count(*) from diary where member_travel_city_id = ?", Integer.class, memberTravelCityId);
         assertThat(diaryCount).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("takenMonth는 yyyy-MM과 yyyyMM 모두 같은 월로 저장되고 응답은 yyyy-MM이며, 잘못된 월은 400이다")
+    void takenMonth_bothFormats() {
+        // given
+        Map<String, Object> dashed = photoBody(null, code("DASH"), null);
+        dashed.put("takenMonth", "2025-04");
+        Map<String, Object> compact = photoBody(null, code("COMPACT"), null);
+        compact.put("takenMonth", "202504");
+        Map<String, Object> invalid = photoBody(null, code("BAD"), null);
+        invalid.put("takenMonth", "2025-13");
+
+        // when
+        ValidatableResponse created = RestAssured.given()
+            .contentType(ContentType.JSON)
+            .header("Authorization", accessToken)
+            .body(diaryBody("월 형식", List.of(dashed, compact)))
+            .when()
+            .post("/api/v1/diaries")
+            .then()
+            .statusCode(200);
+        Long newDiaryId = created.extract().jsonPath().getLong("data.diaryId");
+
+        // then
+        getDetail(newDiaryId).body("data.photos.takenMonth", contains("2025-04", "2025-04"));
+        put(diaryId, diaryBody("바뀌면 안 되는 본문", List.of(photoBody(photoIds.get("A"), code("A"), null), invalid)))
+            .statusCode(400)
+            .body("data", equalTo("잘못된 요청 값입니다."));
+        assertUnchanged();
+    }
+
+    @Test
+    @DisplayName("API 문서에서 사진 응답·요청의 takenMonth는 문자열 스키마다")
+    void takenMonth_documentedAsString() {
+        // when & then
+        RestAssured.given()
+            .when()
+            .get("/v3/api-docs/GLOBBER API")
+            .then()
+            .statusCode(200)
+            .body("components.schemas.PhotoResponse.properties.takenMonth.type", equalTo("string"))
+            .body("components.schemas.PhotoRequest.properties.takenMonth.type", equalTo("string"));
+    }
+
+    @Test
+    @DisplayName("기록 조회의 createdAt·updatedAt은 UTC 오프셋(Z)을 붙인 ISO 8601이고 저장된 시각과 같은 순간이다")
+    void diaryTimes_haveUtcOffset() {
+        // given
+        java.time.LocalDateTime savedCreatedAt = jdbcTemplate.queryForObject(
+            "select created_at from diary where id = ?", java.time.LocalDateTime.class, diaryId);
+
+        // when
+        ValidatableResponse detail = getDetail(diaryId);
+        String createdAt = detail.extract().jsonPath().getString("data.createdAt");
+        String updatedAt = detail.extract().jsonPath().getString("data.updatedAt");
+
+        // then
+        assertThat(createdAt).endsWith("Z");
+        assertThat(updatedAt).endsWith("Z");
+        assertThat(java.time.Instant.parse(createdAt))
+            .isEqualTo(savedCreatedAt.atZone(java.time.ZoneId.systemDefault()).toInstant());
+    }
+
+    @Test
+    @DisplayName("공개 조회에서 사진 좌표는 작성자 본인에게만 주고, 비로그인·다른 회원에게는 null이며 장소 이름은 그대로 준다")
+    void publicView_hidesPhotoCoordinatesExceptAuthor() {
+        // given: 사진 A에 좌표와 장소 이름이 있다
+        jdbcTemplate.update("update photo set lat = 37.5665123, lng = 126.9780456, place_name = '시청' where id = ?",
+            photoIds.get("A"));
+        String uuid = jdbcTemplate.queryForObject("select uuid from member where id = ?", String.class, memberId);
+        String otherToken = otherMemberToken();
+
+        // when & then: 상세 조회
+        RestAssured.given().when().get("/api/v1/diaries/{diaryId}", diaryId).then().statusCode(200)
+            .body("data.photos[0].lat", nullValue())
+            .body("data.photos[0].lng", nullValue())
+            .body("data.photos[0].placeName", equalTo("시청"))
+            .body("data.city.lat", notNullValue());
+        RestAssured.given().header("Authorization", otherToken)
+            .when().get("/api/v1/diaries/{diaryId}", diaryId).then().statusCode(200)
+            .body("data.photos[0].lat", nullValue())
+            .body("data.photos[0].lng", nullValue());
+        RestAssured.given().header("Authorization", accessToken)
+            .when().get("/api/v1/diaries/{diaryId}", diaryId).then().statusCode(200)
+            .body("data.photos[0].lat", equalTo(37.5665123f))
+            .body("data.photos[0].lng", equalTo(126.9780456f));
+
+        // when & then: uuid 목록 조회
+        RestAssured.given().queryParam("uuid", uuid)
+            .when().get("/api/v1/diaries").then().statusCode(200)
+            .body("data.diaryResponses.diaries.flatten().photos.flatten().lat", everyItem(nullValue()))
+            .body("data.diaryResponses.diaries.flatten().photos.flatten().placeName", hasItem("시청"));
+        RestAssured.given().queryParam("uuid", uuid).header("Authorization", otherToken)
+            .when().get("/api/v1/diaries").then().statusCode(200)
+            .body("data.diaryResponses.diaries.flatten().photos.flatten().lat", everyItem(nullValue()));
+        RestAssured.given().queryParam("uuid", uuid).header("Authorization", accessToken)
+            .when().get("/api/v1/diaries").then().statusCode(200)
+            .body("data.diaryResponses.diaries.flatten().photos.flatten().lat", hasItem(37.5665123f));
+    }
+
+    @Test
+    @DisplayName("기록 생성·수정 응답은 작성자 본인에게 가므로 사진 좌표를 그대로 돌려준다")
+    void createAndUpdate_keepPhotoCoordinates() {
+        // given
+        Map<String, Object> withCoords = photoBody(null, code("GEO"), "광장");
+        withCoords.put("lat", 37.5665123);
+        withCoords.put("lng", 126.9780456);
+
+        // when & then: 생성
+        ValidatableResponse created = RestAssured.given()
+            .contentType(ContentType.JSON)
+            .header("Authorization", accessToken)
+            .body(diaryBody("좌표 기록", List.of(withCoords)))
+            .when()
+            .post("/api/v1/diaries")
+            .then()
+            .statusCode(200)
+            .body("data.photos[0].lat", equalTo(37.5665123f))
+            .body("data.photos[0].lng", equalTo(126.9780456f));
+        Long newDiaryId = created.extract().jsonPath().getLong("data.diaryId");
+        Long photoId = created.extract().jsonPath().getLong("data.photos[0].photoId");
+
+        // when & then: 수정
+        Map<String, Object> kept = photoBody(photoId, code("GEO"), "광장");
+        kept.put("lat", 37.5665123);
+        kept.put("lng", 126.9780456);
+        put(newDiaryId, diaryBody("좌표 기록 수정", List.of(kept)))
+            .statusCode(200)
+            .body("data.photos[0].lat", equalTo(37.5665123f))
+            .body("data.photos[0].lng", equalTo(126.9780456f));
+    }
+
+    @Test
+    @DisplayName("이미지 필드 중 이름이 ...Url인 것은 전체 URL이고, photoCode는 S3 키 그대로다 (GLB-211)")
+    void imageFields_areFullUrls() {
+        // given: 회원 프로필 키, 사진 A의 썸네일 키, 지구본 대표 사진 키
+        jdbcTemplate.update("update member set profile_image_key = ? where id = ?", "profiles/" + memberId + "/me.jpeg", memberId);
+        jdbcTemplate.update("update photo set thumbnail_code = ? where id = ?", "thumbnails/" + memberId + "/a.webp", photoIds.get("A"));
+        jdbcTemplate.update("update member_travel set thumbnail_url = ? where member_id = ?", "travels/" + memberId + "/globe.jpg", memberId);
+        String uuid = jdbcTemplate.queryForObject("select uuid from member where id = ?", String.class, memberId);
+        String base = s3BaseUrl.endsWith("/") ? s3BaseUrl.substring(0, s3BaseUrl.length() - 1) : s3BaseUrl;
+
+        // when & then: 기록 상세
+        RestAssured.given().when().get("/api/v1/diaries/{diaryId}", diaryId).then().statusCode(200)
+            .body("data.profileImageUrl", equalTo(base + "/profiles/" + memberId + "/me.jpeg"))
+            .body("data.photos[0].photoCode", equalTo(code("A")))
+            .body("data.photos[0].photoUrl", equalTo(base + "/" + code("A")))
+            .body("data.photos[0].thumbnailCode", equalTo("thumbnails/" + memberId + "/a.webp"))
+            .body("data.photos[0].thumbnailUrl", equalTo(base + "/thumbnails/" + memberId + "/a.webp"))
+            .body("data.photos[1].thumbnailCode", nullValue())
+            .body("data.photos[1].thumbnailUrl", nullValue());
+
+        // when & then: uuid 기록 목록
+        RestAssured.given().queryParam("uuid", uuid).when().get("/api/v1/diaries").then().statusCode(200)
+            .body("data.diaryResponses.diaries.flatten().profileImageUrl", everyItem(equalTo(base + "/profiles/" + memberId + "/me.jpeg")))
+            .body("data.diaryResponses.diaries.flatten().photos.flatten().photoUrl", hasItem(base + "/" + code("A")));
+
+        // when & then: listViews 대표 사진
+        RestAssured.given().header("Authorization", accessToken)
+            .when().get("/api/v1/member-travels/listViews").then().statusCode(200)
+            .body("data.records.flatten().cities.flatten().thumbnailUrls.flatten()",
+                everyItem(org.hamcrest.Matchers.startsWith(base + "/")))
+            .body("data.records.flatten().cities.flatten().thumbnailUrls.flatten()",
+                hasItem(base + "/thumbnails/" + memberId + "/a.webp"));
+
+        // when & then: 지구본 대표 사진
+        RestAssured.given().when().get("/api/v1/globes/{uuid}", uuid).then().statusCode(200)
+            .body("data.thumbnailUrl", equalTo(base + "/travels/" + memberId + "/globe.jpg"));
+    }
+
+    private String fullUrl(String key) {
+        String base = s3BaseUrl.endsWith("/") ? s3BaseUrl.substring(0, s3BaseUrl.length() - 1) : s3BaseUrl;
+        return base + "/" + key;
+    }
+
+    private String otherMemberToken() {
+        String otherEmail = "other-" + prefix + "@example.com";
+        transactionTemplate.executeWithoutResult(status -> em.persist(Member.of(otherEmail, "다른회원", "password",
+            AuthProvider.KAKAO, List.of(Role.ROLE_USER), ("o" + prefix).substring(0, 6))));
+        return jwtTokenProvider.createAccessToken(otherEmail, List.of(Role.ROLE_USER.name()));
     }
 
     @Test

@@ -5,7 +5,6 @@ import static org.mockito.BDDMockito.given;
 
 import backend.globber.city.domain.City;
 import backend.globber.diary.domain.Diary;
-import backend.globber.diary.domain.Photo;
 import backend.globber.diary.repository.DiaryRepository;
 import backend.globber.membertravel.controller.dto.CountryRecordDto;
 import backend.globber.membertravel.controller.dto.response.TravelRecordWithDiaryResponse;
@@ -27,6 +26,9 @@ class TravelRecordQueryServiceUnitTest {
 
     @Mock
     private DiaryRepository diaryRepository;
+
+    @org.mockito.Spy
+    private backend.globber.common.util.S3UrlResolver s3UrlResolver = new backend.globber.common.util.S3UrlResolver("https://bucket.example");
 
     @InjectMocks
     private TravelRecordQueryService travelRecordQueryService;
@@ -100,19 +102,37 @@ class TravelRecordQueryServiceUnitTest {
     }
 
     @Test
-    void cityThumbnailsPreferSmallThenFullThenOriginalInDisplayOrder() {
+    @DisplayName("도시 대표 사진은 표시 순서대로 중복 없이 최대 3개를 전체 URL로 돌려준다")
+    void cityThumbnails_areOrderedDistinctFullUrls() {
+        // given: 한 도시의 기록 2개, 사진 키 4종 + 중복 1장
+        Long memberId = 1L;
         City tokyo = city(1L, "도쿄", "일본", "JPN");
-        Diary diary = diary(tokyo);
-        diary.getPhotos().addAll(List.of(
-            Photo.builder().id(3L).photoCode("travels/original.jpg").displayOrder(2).build(),
-            Photo.builder().id(2L).photoCode("travels/full.heic").displayCode("thumbnails/full.webp").displayOrder(1).build(),
-            Photo.builder().id(1L).photoCode("travels/small.heic").displayCode("thumbnails/full-small.webp")
-                .thumbnailCode("thumbnails/small.webp").displayOrder(0).build()));
-        given(memberTravelCityRepository.findVisitedCities(1L)).willReturn(List.of(tokyo));
-        given(diaryRepository.findAllWithPhotoByMemberId(1L)).willReturn(List.of(diary));
-        var response = travelRecordQueryService.getRecordsWithDiaries(1L);
-        assertThat(country(response, "JPN").cities().getFirst().thumbnailUrls())
-            .containsExactly("thumbnails/small.webp", "thumbnails/full.webp", "travels/original.jpg");
+        Diary first = diary(tokyo);
+        addPhoto(first, "travels/1/b.jpg", 1);
+        addPhoto(first, "travels/1/a.jpg", 0);
+        Diary second = diary(tokyo);
+        addPhoto(second, "travels/1/a.jpg", 0);
+        addPhoto(second, "travels/1/c.jpg", 1);
+        addPhoto(second, "travels/1/d.jpg", 2);
+        given(memberTravelCityRepository.findVisitedCities(memberId)).willReturn(List.of(tokyo));
+        given(diaryRepository.findAllWithPhotoByMemberId(memberId)).willReturn(List.of(first, second));
+
+        // when
+        TravelRecordWithDiaryResponse response = travelRecordQueryService.getRecordsWithDiaries(memberId);
+
+        // then
+        assertThat(country(response, "JPN").cities().getFirst().thumbnailUrls()).containsExactly(
+            "https://bucket.example/travels/1/a.jpg",
+            "https://bucket.example/travels/1/b.jpg",
+            "https://bucket.example/travels/1/c.jpg");
+    }
+
+    private void addPhoto(Diary diary, String photoCode, int displayOrder) {
+        diary.getPhotos().add(backend.globber.diary.domain.Photo.builder()
+                .photoCode(photoCode)
+                .displayOrder(displayOrder)
+                .diary(diary)
+                .build());
     }
 
     private CountryRecordDto country(TravelRecordWithDiaryResponse response, String countryCode) {
