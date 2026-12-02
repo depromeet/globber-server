@@ -1,5 +1,7 @@
 package backend.globber.auth.service.impl;
 
+import backend.globber.auth.service.MemberDataEraser;
+
 import backend.globber.auth.domain.Member;
 import backend.globber.auth.domain.RefreshToken;
 import backend.globber.auth.dto.response.JwtTokenResponse;
@@ -8,7 +10,6 @@ import backend.globber.auth.repository.RefreshTokenRedisRepository;
 import backend.globber.auth.service.TokenService;
 import backend.globber.auth.util.AccessTokenBlacklist;
 import backend.globber.auth.util.JwtTokenProvider;
-import backend.globber.diary.repository.PhotoRepository;
 import backend.globber.common.service.S3ObjectDeleter;
 import backend.globber.exception.spec.CustomAuthException;
 import backend.globber.exception.spec.CustomTokenException;
@@ -31,9 +32,11 @@ public class TokenServiceImpl implements TokenService {
     private final MemberRepository memberRepository;
     private final JwtTokenProvider jwtTokenProvider;
     private final RefreshTokenRedisRepository refreshTokenRepository;
-    private final PhotoRepository photoRepository;
     private final S3ObjectDeleter s3ObjectDeleter;
     private final AccessTokenBlacklist accessTokenBlacklist;
+    private final MemberDataEraser memberDataEraser;
+
+    static final String WITHDRAWN_NAME = "탈퇴한 사용자";
 
     // todo: specify error handler
     @Override
@@ -105,17 +108,25 @@ public class TokenServiceImpl implements TokenService {
         Member member = memberRepository.findById(memberId)
                 .orElseThrow(() -> new CustomAuthException("해당 회원을 찾을 수 없습니다."));
 
-        // 탈퇴한 회원의 기록 사진과 프로필 이미지는 커밋 뒤 S3에서 지운다
-        List<String> objectKeys = new ArrayList<>(photoRepository.findPhotoCodesByMemberId(memberId));
+        // 탈퇴한 회원의 기록 사진(원본·썸네일·표시용)과 프로필 이미지는 커밋 뒤 S3에서 지운다
+        List<String> objectKeys = new ArrayList<>(memberDataEraser.findImageKeys(memberId));
         if (member.getProfileImageKey() != null) {
             objectKeys.add(member.getProfileImageKey());
         }
         s3ObjectDeleter.deleteAfterCommit(objectKeys);
 
+        // 기록·사진·이모지·반응·여행 지도·북마크·인사이트를 지운다(GLB-398)
+        memberDataEraser.eraseAll(memberId);
+
+        // eraseAll이 영속성 컨텍스트를 비우므로 회원을 다시 읽어 익명화한다
+        Member erased = memberRepository.findById(memberId)
+                .orElseThrow(() -> new CustomAuthException("해당 회원을 찾을 수 없습니다."));
         String randomSuffix = UUID.randomUUID().toString();
         String newEmail = "deleted_" + randomSuffix + "@deleted.com";
-        member.updateEmail(newEmail);
-        member.setDeleted(true);
-        member.setDeletedAt(LocalDateTime.now());
+        erased.updateEmail(newEmail);
+        erased.changeName(WITHDRAWN_NAME);
+        erased.changeProfileImage(null);
+        erased.setDeleted(true);
+        erased.setDeletedAt(LocalDateTime.now());
     }
 }
