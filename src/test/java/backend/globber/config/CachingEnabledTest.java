@@ -1,5 +1,9 @@
 package backend.globber.config;
 
+import backend.globber.auth.service.TokenService;
+import backend.globber.city.controller.dto.CityRequest;
+import backend.globber.city.service.CityService;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 import backend.globber.auth.domain.Member;
@@ -45,6 +49,12 @@ class CachingEnabledTest {
     private CityRepository cityRepository;
 
     @Autowired
+    private CityService cityService;
+
+    @Autowired
+    private TokenService tokenService;
+
+    @Autowired
     @Qualifier("memberTravelCacheManager")
     private CacheManager memberTravelCacheManager;
 
@@ -74,5 +84,64 @@ class CachingEnabledTest {
         // when & then
         assertThat(cityRepository.findByCountryCodeAndCityName("KOR", cityName)).isPresent();
         assertThat(cityRepository.findByCountryCodeAndCityName("KOR", cityName)).isPresent();
+    }
+
+    private Member cachedMember() {
+        Member member = memberRepository.save(Member.of(
+            "cache-" + UUID.randomUUID() + "@example.com", "캐시테스트", "password",
+            AuthProvider.KAKAO, List.of(Role.ROLE_USER), UUID.randomUUID().toString().substring(0, 6)));
+        memberTravelService.retrieveMemberTravel(member.getId());
+        assertThat(memberTravelCacheManager.getCache("memberTravels").get(member.getId())).isNotNull();
+        return member;
+    }
+
+    private City savedCity() {
+        return cityRepository.save(City.builder()
+            .cityName("캐시도시-" + UUID.randomUUID().toString().substring(0, 8))
+            .countryName("대한민국").countryCode("KOR").lat(37.5).lng(127.0).build());
+    }
+
+    @Test
+    @DisplayName("관리자가 도시를 수정하면 모든 회원의 여행지 조회 캐시를 비운다")
+    void cityUpdate_evictsAllMemberTravelCaches() {
+        // given
+        Member first = cachedMember();
+        Member second = cachedMember();
+        City city = savedCity();
+
+        // when
+        cityService.updateCity(first.getId(), city.getCityId(),
+            new CityRequest("바뀐도시-" + UUID.randomUUID().toString().substring(0, 6), "대한민국", 37.6, 127.1, "KOR"));
+
+        // then
+        assertThat(memberTravelCacheManager.getCache("memberTravels").get(first.getId())).isNull();
+        assertThat(memberTravelCacheManager.getCache("memberTravels").get(second.getId())).isNull();
+    }
+
+    @Test
+    @DisplayName("관리자가 도시를 삭제하면 모든 회원의 여행지 조회 캐시를 비운다")
+    void cityDelete_evictsAllMemberTravelCaches() {
+        // given
+        Member member = cachedMember();
+        City city = savedCity();
+
+        // when
+        cityService.deleteCity(member.getId(), city.getCityId());
+
+        // then
+        assertThat(memberTravelCacheManager.getCache("memberTravels").get(member.getId())).isNull();
+    }
+
+    @Test
+    @DisplayName("회원이 탈퇴하면 그 회원의 여행지 조회 캐시를 비운다")
+    void withdraw_evictsMemberTravelCache() {
+        // given
+        Member member = cachedMember();
+
+        // when
+        tokenService.deleteMember(member.getId());
+
+        // then
+        assertThat(memberTravelCacheManager.getCache("memberTravels").get(member.getId())).isNull();
     }
 }

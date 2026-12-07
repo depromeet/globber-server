@@ -16,6 +16,7 @@ import backend.globber.exception.spec.CustomTokenException;
 import backend.globber.exception.spec.UsernameNotFoundException;
 import io.jsonwebtoken.Claims;
 import lombok.RequiredArgsConstructor;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -104,6 +105,7 @@ public class TokenServiceImpl implements TokenService {
 
     @Override
     @Transactional
+    @CacheEvict(value = "memberTravels", key = "#memberId", cacheManager = "memberTravelCacheManager")
     public void deleteMember(Long memberId) {
         Member member = memberRepository.findById(memberId)
                 .orElseThrow(() -> new CustomAuthException("해당 회원을 찾을 수 없습니다."));
