@@ -15,7 +15,6 @@ import backend.globber.membertravel.repository.MemberTravelRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,52 +41,34 @@ public class MemberTravelService {
             member.changeFirstLogin();
         }
 
-        // MemberTravel이 이미 있으면 재사용, 없으면 생성
+        // MemberTravel이 이미 있으면 재사용, 없으면 생성.
+        // 동시 요청(중복 클릭 등)에도 unique 위반 예외가 나지 않도록 ON CONFLICT DO NOTHING으로 만든다(GLB-403).
+        // PostgreSQL은 제약 위반이 나면 트랜잭션 전체가 중단되므로, 예외를 잡고 다시 조회하는 방식은 쓸 수 없다.
+        memberTravelRepository.insertIfAbsent(memberId);
         MemberTravel memberTravel = memberTravelRepository.findByMember_Id(memberId)
-                .orElseGet(() -> memberTravelRepository.save(
-                        MemberTravel.builder().member(member).build()
-                ));
+                .orElseThrow(() -> new IllegalStateException("여행 기록을 만들지 못했습니다."));
 
         for (CreateMemberTravelRequest req : requests) {
-
-            City city = cityRepository
-                    .findByCountryCodeAndCityName(req.countryCode(), req.cityName())
-                    .orElseGet(() -> {
-                        try {
-                            City newCity = City.builder()
-                                    .cityName(req.cityName())
-                                    .countryName(req.countryName())
-                                    .countryCode(req.countryCode())
-                                    .lat(req.lat())
-                                    .lng(req.lng())
-                                    .build();
-                            return cityRepository.save(newCity);
-                        } catch (DataIntegrityViolationException e) {
-                            // 이미 누군가가 먼저 INSERT한 경우 → 다시 조회해서 가져오기
-                            return cityRepository.findByCountryCodeAndCityName(
-                                    req.countryCode(), req.cityName()
-                            ).orElseThrow();
-                        }
-                    });
-
-
-            boolean exists = memberTravelCityRepository.existsByMemberTravel_IdAndCity_CityId(
-                    memberTravel.getId(), city.getCityId()
-            );
-
-            if (!exists) {
-                MemberTravelCity mtc = MemberTravelCity.builder()
-                        .memberTravel(memberTravel)
-                        .city(city)
-                        .build();
-
-                memberTravelCityRepository.save(mtc);
-                memberTravel.getMemberTravelCities().add(mtc);
-            }
+            City city = findOrCreateCity(req);
+            // 이미 추가한 도시면 건너뛴다(같은 요청 안의 중복, 동시 요청 포함)
+            memberTravelCityRepository.insertIfAbsent(memberTravel.getId(), city.getCityId());
         }
 
         return MemberTravelAllResponse.from(memberId,
                 memberTravelRepository.findAllByMember_Id(memberId));
+    }
+
+    /**
+     * 국가 코드 + 도시명으로 도시를 찾고, 없으면 만든다.
+     * 다른 회원이 같은 도시를 동시에 만들어도 unique(country_code, city_name) 위반 없이 하나만 생긴다(GLB-403).
+     */
+    private City findOrCreateCity(CreateMemberTravelRequest req) {
+        return cityRepository.findByCountryCodeAndCityName(req.countryCode(), req.cityName())
+                .orElseGet(() -> {
+                    cityRepository.upsertCity(req.cityName(), req.countryName(), req.lat(), req.lng(), req.countryCode());
+                    return cityRepository.findByCountryCodeAndCityName(req.countryCode(), req.cityName())
+                            .orElseThrow(() -> new IllegalStateException("도시를 만들지 못했습니다."));
+                });
     }
 
     @Cacheable(value = "memberTravels", key = "#memberId", cacheManager = "memberTravelCacheManager")
