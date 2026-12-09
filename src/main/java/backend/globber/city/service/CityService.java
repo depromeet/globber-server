@@ -16,6 +16,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.stereotype.Service;
 import org.springframework.util.DigestUtils;
 
@@ -70,6 +71,8 @@ public class CityService {
         return CityResponse.toResponse(cityRepository.save(cityRequest.toCity()));
     }
 
+    // 도시 이름·좌표는 여행지 조회 캐시(memberTravels)에 들어가므로 전체를 비운다(드문 관리자 작업)
+    @CacheEvict(value = "memberTravels", allEntries = true, cacheManager = "memberTravelCacheManager")
     @Transactional
     public CityResponse updateCity(Long memberId, Long cityId, CityRequest cityRequest) {
         Member member = memberRepository.findById(memberId)
@@ -88,6 +91,8 @@ public class CityService {
             ));
     }
 
+    // 도시 이름·좌표는 여행지 조회 캐시(memberTravels)에 들어가므로 전체를 비운다(드문 관리자 작업)
+    @CacheEvict(value = "memberTravels", allEntries = true, cacheManager = "memberTravelCacheManager")
     @Transactional
     public CityResponse deleteCity(Long memberId, Long cityId) {
         Member member = memberRepository.findById(memberId)
