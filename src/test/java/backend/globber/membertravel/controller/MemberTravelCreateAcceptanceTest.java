@@ -116,6 +116,24 @@ class MemberTravelCreateAcceptanceTest {
     }
 
     @Test
+    @DisplayName("기존 도시 A가 있는 회원이 [A, 새 도시 B, A]를 보내면 A와 B가 한 번씩만 남는다")
+    void existingAndNewCitiesMixedInOneRequest_eachAddedOnce() {
+        // given
+        Member me = saveMember();
+        String token = token(me);
+        Map<String, Object> cityA = cityBody(uniqueCityName());
+        Map<String, Object> cityB = cityBody(uniqueCityName());
+        post(token, List.of(cityA));
+
+        // when
+        List<String> names = post(token, List.of(cityA, cityB, cityA));
+
+        // then
+        assertThat(names).containsExactlyInAnyOrder((String) cityA.get("cityName"), (String) cityB.get("cityName"));
+        assertThat(mtcCount(me)).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("이미 있는 도시를 좌표만 다르게 보내도 기존 도시를 쓴다")
     void existingCityWithDifferentCoordinates_reusesCity() {
         // given
