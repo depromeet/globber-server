@@ -1,5 +1,8 @@
 package backend.globber.config;
 
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
+
 import backend.globber.auth.service.TokenService;
 import backend.globber.city.controller.dto.CityRequest;
 import backend.globber.city.service.CityService;
@@ -53,6 +56,12 @@ class CachingEnabledTest {
 
     @Autowired
     private TokenService tokenService;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
+
+    @Autowired
+    private StringRedisTemplate stringRedisTemplate;
 
     @Autowired
     @Qualifier("memberTravelCacheManager")
@@ -143,5 +152,35 @@ class CachingEnabledTest {
 
         // then
         assertThat(memberTravelCacheManager.getCache("memberTravels").get(member.getId())).isNull();
+    }
+
+    @Test
+    @DisplayName("도시 수정의 캐시 비우기는 트랜잭션 커밋 뒤에 실행된다")
+    void cityUpdate_evictsAfterCommit() {
+        // given
+        Member member = cachedMember();
+        City city = savedCity();
+
+        // when & then: 트랜잭션 안에서는 아직 남아 있고, 커밋 뒤에 비워진다
+        transactionTemplate.executeWithoutResult(status -> {
+            cityService.updateCity(member.getId(), city.getCityId(),
+                new CityRequest("커밋후-" + UUID.randomUUID().toString().substring(0, 6), "대한민국", 37.6, 127.1, "KOR"));
+            assertThat(memberTravelCacheManager.getCache("memberTravels").get(member.getId())).isNotNull();
+        });
+        assertThat(memberTravelCacheManager.getCache("memberTravels").get(member.getId())).isNull();
+    }
+
+    @Test
+    @DisplayName("여행지 조회 캐시는 최대 5분만 보관한다")
+    void memberTravelCache_ttlIsFiveMinutes() {
+        // given
+        Member member = cachedMember();
+
+        // when
+        String key = stringRedisTemplate.keys("cache:memberTravels:*::" + member.getId()).iterator().next();
+        Long ttl = stringRedisTemplate.getExpire(key);
+
+        // then
+        assertThat(ttl).isBetween(1L, 300L);
     }
 }

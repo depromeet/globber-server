@@ -42,8 +42,11 @@ public class MemberTravelCacheManagerConfig implements CachingConfigurer {
                     )
                 )
                 .prefixCacheNameWith("cache:memberTravels:")
-                .entryTtl(Duration.ofMinutes(30)) // TTL 30분
+                // 무효화와 늦은 조회 저장이 엇갈리면 이전 값이 남을 수 있어, 남더라도 최대 5분이 되도록 짧게 둔다
+                .entryTtl(Duration.ofMinutes(5))
             )
+            // 저장·비우기를 트랜잭션 커밋 뒤에 실행해, 커밋 전 데이터가 캐시에 다시 들어가지 않게 한다
+            .transactionAware()
             .build();
     }
 }
