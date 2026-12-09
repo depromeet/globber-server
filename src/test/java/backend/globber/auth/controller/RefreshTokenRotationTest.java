@@ -214,4 +214,43 @@ class RefreshTokenRotationTest {
         assertThat(stringRedisTemplate.getExpire(member.getEmail())).isPositive();
         reissue(loginToken).then().statusCode(200);
     }
+
+    @Test
+    @DisplayName("로그인과 재발급을 동시에 실행해도, 새 로그인 토큰이 현재 토큰이면 직전·유예 기록이 남지 않는다")
+    void login_concurrentWithReissue_neverLeavesStaleGrace() throws Exception {
+        for (int round = 0; round < 20; round++) {
+            // given: 재발급으로 한 번 교체된 상태에서 시작
+            String rotated = refreshCookie(reissue(initialRefreshToken));
+            String loginToken = jwtTokenProvider.createRefreshToken();
+            ExecutorService pool = Executors.newFixedThreadPool(2);
+            CountDownLatch start = new CountDownLatch(1);
+            // 현재 토큰(rotated)으로 재발급해야 직전·유예 기록을 새로 쓰는 경로를 탄다
+            Future<Response> reissueCall = pool.submit(() -> {
+                start.await();
+                return reissue(rotated);
+            });
+            Future<?> loginCall = pool.submit(() -> {
+                start.await();
+                tokenService.updateRefreshToken(member.getEmail(), loginToken);
+                return null;
+            });
+
+            // when
+            start.countDown();
+            reissueCall.get();
+            loginCall.get();
+            pool.shutdown();
+
+            // then: 어느 순서로 끝났든, 현재 토큰이 새 로그인 토큰이면 이전 기기용 직전·유예 기록은 없어야 한다
+            String current = stringRedisTemplate.opsForValue().get(member.getEmail());
+            if (current != null && current.contains(backend.globber.auth.domain.RefreshToken.hashOf(loginToken))) {
+                assertThat(stringRedisTemplate.hasKey("refresh:prev:" + member.getEmail())).isFalse();
+                assertThat(stringRedisTemplate.hasKey("refresh:grace:" + member.getEmail())).isFalse();
+            }
+
+            // 다음 라운드를 위해 초기 상태로 되돌린다
+            initialRefreshToken = jwtTokenProvider.createRefreshToken();
+            tokenService.updateRefreshToken(member.getEmail(), initialRefreshToken);
+        }
+    }
 }
