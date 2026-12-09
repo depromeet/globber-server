@@ -55,6 +55,13 @@ public class RefreshTokenRedisRepository {
         return {'REUSED'}
         """;
 
+    // 로그인 저장: 직전·유예 기록 삭제와 현재 토큰 저장을 한 번에 실행해, 그 사이에 재발급이 끼어들어 옛 유예 기록이 남지 않게 한다.
+    private static final String SAVE_SCRIPT = """
+        redis.call('DEL', KEYS[2], KEYS[3])
+        redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+        return 1
+        """;
+
     private static final String PREVIOUS_KEY_PREFIX = "refresh:prev:";
     private static final String GRACE_KEY_PREFIX = "refresh:grace:";
 
@@ -63,6 +70,7 @@ public class RefreshTokenRedisRepository {
     private final Jackson2JsonRedisSerializer<RefreshToken> serializer =
         new Jackson2JsonRedisSerializer<>(RefreshToken.class);
     private final DefaultRedisScript<List> rotateScript = new DefaultRedisScript<>(ROTATE_SCRIPT, List.class);
+    private final DefaultRedisScript<Long> saveScript = new DefaultRedisScript<>(SAVE_SCRIPT, Long.class);
 
     // 리프레시 토큰 수명(밀리초). Redis 보관 기간을 JWT 만료·쿠키 Max-Age와 같게 맞춘다
     private final long refreshExpirationMillis;
@@ -81,8 +89,12 @@ public class RefreshTokenRedisRepository {
 
     /** 로그인 등으로 새 토큰을 저장한다. 다른 기기의 이전 토큰과 유예 기록은 함께 무효가 된다. */
     public void save(RefreshToken refreshToken) {
-        stringRedisTemplate.delete(List.of(previousKey(refreshToken.getEmail()), graceKey(refreshToken.getEmail())));
-        redisTemplate.opsForValue().set(refreshToken.getEmail(), refreshToken, Duration.ofMillis(refreshExpirationMillis));
+        String email = refreshToken.getEmail();
+        stringRedisTemplate.execute(
+            saveScript,
+            List.of(email, previousKey(email), graceKey(email)),
+            new String(serializer.serialize(refreshToken), StandardCharsets.UTF_8),
+            String.valueOf(refreshExpirationMillis));
     }
 
     public Optional<RefreshToken> findById(String email) {

@@ -197,4 +197,21 @@ class RefreshTokenRotationTest {
         reissue(initialRefreshToken).then().statusCode(401);
         assertThat(stringRedisTemplate.keys("refresh:*:" + member.getEmail())).isEmpty();
     }
+
+    @Test
+    @DisplayName("재발급 직후 다시 로그인하면 이전 기기의 유예 기록이 지워져, 이전 토큰으로는 재발급되지 않고 새 로그인 토큰은 그대로 쓸 수 있다")
+    void login_afterRotation_clearsGraceAndKeepsNewLogin() {
+        // given: 재발급으로 유예 기록(이전 토큰 → 교체된 토큰)이 생긴 상태
+        refreshCookie(reissue(initialRefreshToken));
+        String loginToken = jwtTokenProvider.createRefreshToken();
+
+        // when: 다른 기기에서 로그인
+        tokenService.updateRefreshToken(member.getEmail(), loginToken);
+
+        // then: 직전·유예 키가 없고, 이전 토큰은 거절되며, 새 로그인 토큰은 살아 있다
+        assertThat(stringRedisTemplate.hasKey("refresh:prev:" + member.getEmail())).isFalse();
+        assertThat(stringRedisTemplate.hasKey("refresh:grace:" + member.getEmail())).isFalse();
+        assertThat(stringRedisTemplate.getExpire(member.getEmail())).isPositive();
+        reissue(loginToken).then().statusCode(200);
+    }
 }
