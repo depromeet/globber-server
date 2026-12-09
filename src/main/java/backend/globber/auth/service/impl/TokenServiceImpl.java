@@ -7,6 +7,7 @@ import backend.globber.auth.domain.RefreshToken;
 import backend.globber.auth.dto.response.JwtTokenResponse;
 import backend.globber.auth.repository.MemberRepository;
 import backend.globber.auth.repository.RefreshTokenRedisRepository;
+import backend.globber.auth.repository.RefreshTokenRedisRepository.Rotation;
 import backend.globber.auth.service.TokenService;
 import backend.globber.auth.util.AccessTokenBlacklist;
 import backend.globber.auth.util.JwtTokenProvider;
@@ -28,6 +29,7 @@ import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
+@lombok.extern.slf4j.Slf4j
 public class TokenServiceImpl implements TokenService {
 
     private final MemberRepository memberRepository;
@@ -60,22 +62,24 @@ public class TokenServiceImpl implements TokenService {
         Member member = memberRepository.findByEmail(accessClaims.getSubject()).orElseThrow(
                 () -> new UsernameNotFoundException("해당 이메일을 가진 사용자가 존재하지 않습니다.")
         );
-        // 토큰 존재여부 체크
-        RefreshToken refreshTokenEntity = refreshTokenRepository.findById(member.getEmail())
-                .orElseThrow(
-                        () -> new CustomTokenException("해당 이메일을 가진 사용자의 RefreshToken이 존재하지 않습니다.")
-                );
-        // 토큰 유효여부 체크
+        // 토큰 유효여부 체크 (서명·만료)
         jwtTokenProvider.validateToken(refreshToken);
 
-        // 토큰 동일여부 체크
-        if (!refreshTokenEntity.matches(refreshToken)) {
-            throw new CustomTokenException("RefreshToken이 일치하지 않습니다.");
+        // 현재 토큰이면 새 토큰으로 교체하고, 직전 토큰이면 유예 시간 안에서만 이미 교체된 토큰을 돌려준다(GLB-401)
+        Rotation rotation = refreshTokenRepository.rotate(
+                member.getEmail(), refreshToken, jwtTokenProvider.createRefreshToken());
+        switch (rotation.outcome()) {
+            case MISSING -> throw new CustomTokenException("해당 이메일을 가진 사용자의 RefreshToken이 존재하지 않습니다.");
+            case REUSED -> {
+                log.warn("이미 교체된 리프레시 토큰이 다시 사용되어 회원의 리프레시 토큰을 모두 무효화함: memberId={}", member.getId());
+                throw new CustomTokenException("RefreshToken이 일치하지 않습니다.");
+            }
+            default -> {
+            }
         }
-        // 토큰 갱신
         List<String> roles = accessClaims.get("role", List.class);
         String newAccessToken = jwtTokenProvider.createAccessToken(member.getEmail(), roles);
-        return JwtTokenResponse.toResponse(newAccessToken, refreshToken);
+        return JwtTokenResponse.toResponse(newAccessToken, rotation.refreshToken());
     }
 
     @Override
@@ -84,7 +88,8 @@ public class TokenServiceImpl implements TokenService {
         String rawToken = jwtTokenProvider.resolveBearerToken(accessToken);
         Claims claims = jwtTokenProvider.getClaims(rawToken);
         // RefreshToken이 없어도 로그아웃은 성공으로 처리한다
-        refreshTokenRepository.findById(claims.getSubject()).ifPresent(refreshTokenRepository::delete);
+        // 현재 토큰과 로테이션 유예 기록까지 모두 지운다
+        refreshTokenRepository.deleteAll(claims.getSubject());
         // 남은 만료 시간 동안 같은 액세스 토큰을 쓰지 못하게 한다
         accessTokenBlacklist.add(rawToken, claims.getExpiration());
     }
