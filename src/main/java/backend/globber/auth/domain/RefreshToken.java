@@ -30,6 +30,11 @@ public class RefreshToken {
             refreshTokenId.getBytes(StandardCharsets.UTF_8));
     }
 
+    /** 저장·비교에 쓰는 해시. 로테이션 스크립트가 같은 값으로 비교한다. */
+    public static String hashOf(String raw) {
+        return hash(raw);
+    }
+
     private static String hash(String raw) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
