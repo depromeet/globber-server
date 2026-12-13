@@ -47,8 +47,12 @@ public class MemberController {
     }
 
     @PostMapping("/api/v1/auth/reissue")
+<<<<<<< HEAD
     @Operation(summary = "AccessToken 재발급", description = "AccessToken을 재발급하고 RefreshToken 쿠키를 새 값으로 교체합니다. "
         + "직전 RefreshToken은 짧은 유예 시간 동안만 인정하고, 그 뒤 다시 쓰면 401과 함께 모든 RefreshToken을 무효화합니다.")
+=======
+    @Operation(summary = "AccessToken 재발급", description = "AccessToken을 재발급합니다.")
+>>>>>>> origin/main
     public ResponseEntity<ApiResponse<?>> reissue(
         @RequestHeader("Authorization") String accessToken,
         @CookieValue("RefreshToken") String refreshToken) {
