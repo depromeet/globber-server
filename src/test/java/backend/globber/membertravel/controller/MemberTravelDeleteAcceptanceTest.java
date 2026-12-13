@@ -26,41 +26,20 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
-<<<<<<< HEAD
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
-=======
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.cache.Cache;
-import org.springframework.cache.CacheManager;
-import org.springframework.cache.annotation.EnableCaching;
->>>>>>> origin/main
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ContextConfiguration(initializers = RedisTestConfig.Initializer.class)
-<<<<<<< HEAD
 @Import({RedisTestConfig.class, PostgresTestConfig.class})
-=======
-@Import({RedisTestConfig.class, PostgresTestConfig.class, MemberTravelDeleteAcceptanceTest.CachingTestConfig.class})
->>>>>>> origin/main
 class MemberTravelDeleteAcceptanceTest {
 
     private static final String NOT_IN_MY_TRAVEL_MESSAGE = "내 여행지에 해당 도시가 없습니다.";
 
-<<<<<<< HEAD
-=======
-    // 운영 설정에는 @EnableCaching이 없으므로 캐시 무효화를 검증하기 위해 이 테스트 컨텍스트에서만 캐싱을 켠다.
-    @TestConfiguration
-    @EnableCaching
-    static class CachingTestConfig {
-    }
-
->>>>>>> origin/main
     @MockitoBean
     private RedisWarmUp redisWarmUp;
 

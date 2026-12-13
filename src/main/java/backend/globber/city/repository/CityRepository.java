@@ -60,11 +60,5 @@ public interface CityRepository extends JpaRepository<City, Long> {
      */
     Optional<City> findByCountryNameAndCityName(String countryName, String cityName);
 
-<<<<<<< HEAD
-=======
-    @Cacheable(
-            value = "cities", key = "#cityName + '-' + #countryCode"
-    )
->>>>>>> origin/main
     Optional<City> findByCountryCodeAndCityName(String countryCode, String cityName);
 }
