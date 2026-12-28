@@ -60,4 +60,20 @@ class S3ServiceSignedHeadersTest {
             .containsEntry("Content-Type", "image/jpeg")
             .containsEntry("Cache-Control", "public, max-age=31536000, immutable");
     }
+
+    @Test
+    @DisplayName("업로드 URL은 설정한 버킷의 s3Key를 가리키고 설정한 시간(15분) 뒤 만료된다")
+    void urlPointsToBucketKeyAndExpires() {
+        // given
+        PresignedUrlRequest request = new PresignedUrlRequest(S3UploadType.TRAVEL, "image.jpg", "image/jpeg");
+
+        // when
+        PresignedUrlResponse response = s3Service.generatePresignedUrl(1L, request);
+
+        // then
+        assertThat(response.s3Key()).startsWith("travels/1/").endsWith(".jpg");
+        assertThat(response.presignedUrl())
+            .startsWith("https://test-bucket.s3.ap-northeast-2.amazonaws.com/" + response.s3Key() + "?")
+            .contains("X-Amz-Expires=900");
+    }
 }
