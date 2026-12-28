@@ -74,6 +74,20 @@ class ErrorResponseFormatTest {
     }
 
     @Test
+    @DisplayName("RefreshToken 쿠키 없이 재발급을 부르면 401과 ApiResponse 형식을 반환한다")
+    void missingRefreshTokenCookie_unauthorized() {
+        // when & then
+        RestAssured.given().log().all()
+            .header("Authorization", token)
+            .when()
+            .post("/api/v1/auth/reissue")
+            .then().log().all()
+            .statusCode(401)
+            .body("status", equalTo("fail"))
+            .body("data", equalTo("로그인이 필요합니다."));
+    }
+
+    @Test
     @DisplayName("필수 파라미터가 없으면 400과 ApiResponse 형식을 반환한다")
     void missingRequestParameter_badRequest() {
         // when & then

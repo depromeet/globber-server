@@ -15,6 +15,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestCookieException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -30,6 +31,7 @@ class MVCGlobalException {
 
     private static final String INVALID_VALUE_MESSAGE = "잘못된 요청 값입니다.";
     private static final String LOGIN_REQUIRED_MESSAGE = "로그인이 필요합니다.";
+    private static final String REFRESH_TOKEN_COOKIE = "RefreshToken";
     private static final String INTERNAL_ERROR_MESSAGE = "서버 오류가 발생했습니다.";
 
     // CustomException을 처리하는 핸들러 -> RuntimeException을 상속받아서 사용
@@ -53,6 +55,16 @@ class MVCGlobalException {
         }
         log.warn("필수 헤더 누락: {}", e.getHeaderName());
         return ResponseEntity.badRequest().body(ApiResponse.fail("필수 헤더가 누락되었습니다: " + e.getHeaderName()));
+    }
+
+    // RefreshToken 쿠키 누락(만료·삭제)은 다시 로그인해야 하는 상황이므로 401, 그 밖의 쿠키 누락은 400
+    @ExceptionHandler(MissingRequestCookieException.class)
+    public ResponseEntity<ApiResponse<String>> missingRequestCookieHandler(MissingRequestCookieException e) {
+        if (REFRESH_TOKEN_COOKIE.equals(e.getCookieName())) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(ApiResponse.fail(LOGIN_REQUIRED_MESSAGE));
+        }
+        log.warn("필수 쿠키 누락: {}", e.getCookieName());
+        return ResponseEntity.badRequest().body(ApiResponse.fail("필수 쿠키가 누락되었습니다: " + e.getCookieName()));
     }
 
     @ExceptionHandler(MissingServletRequestParameterException.class)
