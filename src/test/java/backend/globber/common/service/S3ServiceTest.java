@@ -12,12 +12,19 @@ import java.net.URL;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 
+/**
+ * 실제 S3 버킷에 올리고 지우는 확인용 테스트. AWS 상태에 따라 CI와 배포가 막히지 않도록 평소에는 건너뛴다.
+ * 실행: S3_LIVE_TEST=true ./gradlew test --tests '*S3ServiceTest'
+ * 업로드 URL의 주소·서명·헤더는 S3ServiceSignedHeadersTest, S3ServicePresignTest가 네트워크 없이 확인한다.
+ */
+@EnabledIfEnvironmentVariable(named = "S3_LIVE_TEST", matches = "true")
 @SpringBootTest(classes = {
     S3Service.class,
     S3Config.class  // S3 관련 설정 클래스만
