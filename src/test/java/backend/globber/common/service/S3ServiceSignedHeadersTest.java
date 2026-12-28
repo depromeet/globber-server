@@ -74,6 +74,7 @@ class S3ServiceSignedHeadersTest {
         assertThat(response.s3Key()).startsWith("travels/1/").endsWith(".jpg");
         assertThat(response.presignedUrl())
             .startsWith("https://test-bucket.s3.ap-northeast-2.amazonaws.com/" + response.s3Key() + "?")
-            .contains("X-Amz-Expires=900");
+            // SDK가 만료 시각에서 서명 시각을 빼 초 단위로 버리므로 900 또는 899가 된다
+            .containsPattern("X-Amz-Expires=(900|899)(&|$)");
     }
 }
